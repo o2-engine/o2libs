@@ -264,10 +264,39 @@ namespace o2libs
 
         DataDocument save;
         WriteSave(save, true);
-        mStorage->Write(mStorageKey, save.SaveAsString());
+        mStorage->Write(mStorageKey, CompactJson(save.SaveAsString()));
 
         mUnsaved = false;
         mSaveTimer = 0;
+    }
+
+    String PlayerSaves::CompactJson(const String& json)
+    {
+        std::string res;
+        res.reserve(json.length());
+
+        bool inString = false;
+        for (int i = 0; i < json.Length(); i++)
+        {
+            char c = json[i];
+            if (inString)
+            {
+                res += c;
+                if (c == '\\' && i + 1 < json.Length())
+                    res += json[++i];
+                else if (c == '"')
+                    inString = false;
+            }
+            else if (c == '"')
+            {
+                inString = true;
+                res += c;
+            }
+            else if (c != ' ' && c != '\n' && c != '\r' && c != '\t')
+                res += c;
+        }
+
+        return String(res.c_str());
     }
 
     void PlayerSaves::Reset()

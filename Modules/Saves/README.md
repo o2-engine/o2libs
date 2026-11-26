@@ -4,7 +4,9 @@ The player's save. One entry point, `o2Saves`.
 
 A save is made of **sections** - the campaign, the wallet, the settings - each a serializable object of the
 game. The whole save is one JSON document under the player's identity (`o2PlayerIdentity`), written to the
-writable folder of the application on every platform - `localStorage` in the browser - through `o2Storage`.
+writable folder of the application on every platform - in the browser in cookies, mirrored to `localStorage` -
+through `o2Storage`. The stored JSON is compact: cookies travel with every request, so a save over ~6 KB of
+cookie text stays in `localStorage` only.
 A section this build of the game does not know is kept as it is, so modules of a game come and go without
 losing anybody's progress.
 

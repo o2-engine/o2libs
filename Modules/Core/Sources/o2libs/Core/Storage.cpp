@@ -3,6 +3,7 @@
 
 #include "o2/Utils/FileSystem/FileSystem.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 #if defined(PLATFORM_WASM)
@@ -179,7 +180,273 @@ namespace o2libs
         return mFolder;
     }
 
+    namespace
+    {
+        // What a cookie value may hold as it is (RFC 6265 cookie-octet), except the escape '%' and the stand-ins of
+        // the JSON quote and comma, which a cookie cannot hold: '\'' and '|'
+        bool IsCookieOctet(unsigned char c)
+        {
+            return c == 0x21 || (c >= 0x23 && c <= 0x2B && c != 0x25 && c != 0x27) || (c >= 0x2D && c <= 0x3A) ||
+                (c >= 0x3C && c <= 0x5B) || (c >= 0x5D && c <= 0x7E && c != 0x7C);
+        }
+
+        const char* chunkCountMark = "n";
+    }
+
+    CookieStorageBackend::CookieStorageBackend(RefCounter* refCounter, const Ref<ICookieJar>& cookies,
+                                               const Ref<IStorageBackend>& fallback):
+        mCookies(cookies), mFallback(fallback)
+    {
+        SetRefCounter(refCounter);
+    }
+
+    String CookieStorageBackend::EncodeValue(const String& value)
+    {
+        std::string res;
+        res.reserve(value.length() + value.length()/4);
+        for (char c : value)
+        {
+            if (c == '"')
+                res += '\'';
+            else if (c == ',')
+                res += '|';
+            else if (IsCookieOctet((unsigned char)c))
+                res += c;
+            else
+            {
+                res += '%';
+                res += hexDigits[((unsigned char)c) >> 4];
+                res += hexDigits[((unsigned char)c) & 15];
+            }
+        }
+
+        return String(res.c_str());
+    }
+
+    String CookieStorageBackend::DecodeValue(const String& value)
+    {
+        std::string res;
+        int length = value.Length();
+        for (int i = 0; i < length; i++)
+        {
+            char c = value[i];
+            if (c == '%' && i + 2 < length && HexValue(value[i + 1]) >= 0 && HexValue(value[i + 2]) >= 0)
+            {
+                res += (char)(HexValue(value[i + 1])*16 + HexValue(value[i + 2]));
+                i += 2;
+            }
+            else if (c == '\'')
+                res += '"';
+            else if (c == '|')
+                res += ',';
+            else
+                res += c;
+        }
+
+        return String(res.c_str());
+    }
+
+    bool CookieStorageBackend::IsCookieKey(const String& key) const
+    {
+        for (auto& keyPrefix : cookieKeys)
+        {
+            if (key.StartsWith(keyPrefix))
+                return true;
+        }
+
+        return false;
+    }
+
+    bool CookieStorageBackend::AreCookiesAvailable() const
+    {
+        return mCookiesAvailable;
+    }
+
+    Map<String, String> CookieStorageBackend::ParseCookies() const
+    {
+        Map<String, String> res;
+        if (!mCookies)
+            return res;
+
+        for (auto& pair : mCookies->GetCookies().Split(";"))
+        {
+            int separator = pair.Find('=');
+            if (separator <= 0)
+                continue;
+
+            String name = pair.SubStr(0, separator).Trimed(" ");
+            if (name.StartsWith(prefix))
+                res[name] = pair.SubStr(separator + 1).Trimed(" ");
+        }
+
+        return res;
+    }
+
+    String CookieStorageBackend::GetCookieName(const String& key) const
+    {
+        return prefix + EscapeKey(key);
+    }
+
+    bool CookieStorageBackend::ReadCookie(const Map<String, String>& cookies, const String& key, String& value) const
+    {
+        String name = GetCookieName(key);
+
+        String countText;
+        if (!cookies.TryGetValue(name + "." + chunkCountMark, countText))
+            return false;
+
+        int count = atoi(countText.Data());
+        if (count <= 0 || count > 64)
+            return false;
+
+        std::string encoded;
+        for (int i = 0; i < count; i++)
+        {
+            String chunk;
+            if (!cookies.TryGetValue(name + "." + String(i), chunk))
+                return false;
+
+            encoded += chunk.Data();
+        }
+
+        value = DecodeValue(String(encoded.c_str()));
+        return true;
+    }
+
+    bool CookieStorageBackend::WriteCookie(const String& key, const String& value)
+    {
+        if (!mCookies)
+            return false;
+
+        auto cookies = ParseCookies();
+        if (!mCookiesAvailable)
+        {
+            RemoveCookie(cookies, key);
+            return false;
+        }
+
+        String encoded = EncodeValue(value);
+        if (encoded.Length() > maxValueSize)
+        {
+            RemoveCookie(cookies, key);
+            return false;
+        }
+
+        String name = GetCookieName(key);
+        int count = std::max(1, (encoded.Length() + chunkSize - 1)/chunkSize);
+
+        // The count goes last: a page closed in the middle leaves a value that does not read, not a mixed one
+        mCookies->SetCookie(name + "." + chunkCountMark, "0", 0);
+        for (int i = 0; i < count; i++)
+            mCookies->SetCookie(name + "." + String(i), encoded.SubStr(i*chunkSize, std::min((i + 1)*chunkSize, encoded.Length())), maxAge);
+
+        for (int i = count; cookies.ContainsKey(name + "." + String(i)); i++)
+            mCookies->SetCookie(name + "." + String(i), "", 0);
+
+        mCookies->SetCookie(name + "." + chunkCountMark, String(count), maxAge);
+
+        String check;
+        if (!ReadCookie(ParseCookies(), key, check) || check != value)
+        {
+            mCookiesAvailable = false;
+            RemoveCookie(ParseCookies(), key);
+            return false;
+        }
+
+        return true;
+    }
+
+    void CookieStorageBackend::RemoveCookie(const Map<String, String>& cookies, const String& key)
+    {
+        if (!mCookies)
+            return;
+
+        String name = GetCookieName(key);
+        for (auto& kv : cookies)
+        {
+            if (kv.first.StartsWith(name + "."))
+                mCookies->SetCookie(kv.first, "", 0);
+        }
+    }
+
+    bool CookieStorageBackend::Read(const String& key, String& value) const
+    {
+        if (IsCookieKey(key) && ReadCookie(ParseCookies(), key, value))
+            return true;
+
+        return mFallback && mFallback->Read(key, value);
+    }
+
+    void CookieStorageBackend::Write(const String& key, const String& value)
+    {
+        if (IsCookieKey(key))
+            WriteCookie(key, value);
+
+        if (mFallback)
+            mFallback->Write(key, value);
+    }
+
+    void CookieStorageBackend::Remove(const String& key)
+    {
+        if (IsCookieKey(key))
+            RemoveCookie(ParseCookies(), key);
+
+        if (mFallback)
+            mFallback->Remove(key);
+    }
+
+    Vector<String> CookieStorageBackend::GetKeys(const String& keyPrefix) const
+    {
+        Vector<String> res;
+        if (mFallback)
+            res = mFallback->GetKeys(keyPrefix);
+
+        String mark = String(".") + chunkCountMark;
+        for (auto& kv : ParseCookies())
+        {
+            if (!kv.first.EndsWith(mark))
+                continue;
+
+            String key = UnescapeKey(kv.first.SubStr(prefix.Length(), kv.first.Length() - mark.Length()));
+            if (key.StartsWith(keyPrefix) && !res.Contains(key))
+                res.Add(key);
+        }
+
+        return res;
+    }
+
 #if defined(PLATFORM_WASM)
+    EM_JS(char*, o2libs_cookies_get, (), {
+        try { return stringToNewUTF8(document.cookie || ""); } catch (e) { return stringToNewUTF8(""); }
+    });
+
+    // SameSite=None needs https; such a cookie is also kept where the game is framed by another site and the browser allows it
+    EM_JS(void, o2libs_cookie_set, (const char* name, const char* value, int maxAge), {
+        try {
+            var secure = location.protocol === "https:";
+            document.cookie = UTF8ToString(name) + "=" + UTF8ToString(value) + "; path=/; max-age=" + maxAge +
+                (secure ? "; SameSite=None; Secure" : "; SameSite=Lax");
+        } catch (e) {}
+    });
+
+    BrowserCookieJar::BrowserCookieJar(RefCounter* refCounter)
+    {
+        SetRefCounter(refCounter);
+    }
+
+    String BrowserCookieJar::GetCookies() const
+    {
+        char* data = o2libs_cookies_get();
+        String res(data);
+        free(data);
+        return res;
+    }
+
+    void BrowserCookieJar::SetCookie(const String& name, const String& value, int maxAgeSeconds)
+    {
+        o2libs_cookie_set(name.Data(), value.Data(), maxAgeSeconds);
+    }
+
     // Returns a malloc'ed string or 0. localStorage throws in private windows, hence the try blocks
     EM_JS(char*, o2libs_storage_get, (const char* key), {
         try {
@@ -305,7 +572,7 @@ namespace o2libs
         if (!mBackend)
         {
 #if defined(PLATFORM_WASM)
-            mBackend = mmake<LocalStorageBackend>("o2libs/");
+            mBackend = mmake<CookieStorageBackend>(mmake<BrowserCookieJar>(), mmake<LocalStorageBackend>("o2libs/"));
 #else
             String folder = GetWritableFolder();
             if (folder.IsEmpty())

@@ -43,6 +43,9 @@ namespace o2libs
             o2Saves.SetSectionData(name, data);
         }));
 
+        api.SetProperty("IsCloudEnabled", Function<bool()>([]() { return o2Saves.IsCloudEnabled(); }));
+        api.SetProperty("GetRevision", Function<int()>([]() { return o2Saves.GetRevision(); }));
+        api.SetProperty("HasUnsyncedChanges", Function<bool()>([]() { return o2Saves.HasUnsyncedChanges(); }));
         api.SetProperty("Remove", Function<void(const String&)>([](const String& name) { o2Saves.RemoveSection(name); }));
         api.SetProperty("Save", Function<void()>([]() { o2Saves.Save(); }));
         api.SetProperty("Reset", Function<void()>([]() { o2Saves.Reset(); }));

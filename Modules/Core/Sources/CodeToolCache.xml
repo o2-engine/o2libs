@@ -130,6 +130,30 @@
 								<class name="IStorageBackend" protection="0" />
 							</baseClasses>
 						</section>
+						<section name="ICookieJar" fullname="o2libs::ICookieJar" isClass="true" templates="" protection="0" attributeCommentDef="" attributeShortDef="">
+							<sections />
+							<typedefs />
+							<usings />
+							<baseClasses>
+								<class name="RefCounterable" protection="0" />
+							</baseClasses>
+						</section>
+						<section name="CookieStorageBackend" fullname="o2libs::CookieStorageBackend" isClass="true" templates="" protection="0" attributeCommentDef="" attributeShortDef="">
+							<sections />
+							<typedefs />
+							<usings />
+							<baseClasses>
+								<class name="IStorageBackend" protection="0" />
+							</baseClasses>
+						</section>
+						<section name="BrowserCookieJar" fullname="o2libs::BrowserCookieJar" isClass="true" templates="" protection="0" attributeCommentDef="" attributeShortDef="">
+							<sections />
+							<typedefs />
+							<usings />
+							<baseClasses>
+								<class name="ICookieJar" protection="0" />
+							</baseClasses>
+						</section>
 						<section name="LocalStorageBackend" fullname="o2libs::LocalStorageBackend" isClass="true" templates="" protection="0" attributeCommentDef="" attributeShortDef="">
 							<sections />
 							<typedefs />

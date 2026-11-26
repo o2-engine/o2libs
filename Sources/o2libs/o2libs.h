@@ -13,6 +13,8 @@
 //     O2LIBS_START;                 the engine is up: assets, network, tasks
 //     app->Launch();
 //
+// Test runners use O2LIBS_START_FOR_TESTS: memory storage, no saves sent anywhere.
+//
 // Both live in the entry points, not in the game's application class: a script-only game on a stock
 // runtime gets its modules started without a line of C++. Modules are singletons (o2RemoteConfig, o2Storage, ...) created here and pump themselves through o2Tasks.
 
@@ -59,15 +61,21 @@ namespace o2libs
 #endif
     }
 
+    // Returns the flag set once the modules are started
+    inline bool& Started()
+    {
+        static bool started = false;
+        return started;
+    }
+
     // Starts the modules that start by themselves; after the application is initialized. Does it
     // once: where main() has no such moment (iOS) the application calls it from OnStarted as well
     inline void Start()
     {
-        static bool started = false;
-        if (started)
+        if (Started())
             return;
 
-        started = true;
+        Started() = true;
 
 #if defined(O2LIBS_CORE)
         Storage::InitializeSingleton();
@@ -83,7 +91,33 @@ namespace o2libs
 #endif
     }
 
+    // Start of a test runner instead of Start: the modules keep their data in memory under a fixed player id and the
+    // save stays local, so a run neither reads nor changes the save of the player on this machine nor sends one to
+    // the portal. A later Start does nothing
+    inline void StartForTests()
+    {
+        if (Started())
+            return;
+
+        Started() = true;
+
+#if defined(O2LIBS_CORE)
+        Storage::InitializeSingleton();
+        o2Storage.SetBackend(mmake<MemoryStorageBackend>());
+        PlayerIdentity::InitializeSingleton();
+        o2PlayerIdentity.SetId("o2libs-tests");
+#endif
+#if defined(O2LIBS_REMOTE_CONFIG)
+        RemoteConfig::InitializeSingleton();
+        o2RemoteConfig.InitializeFromAssets();
+#endif
+#if defined(O2LIBS_SAVES)
+        PlayerSaves::InitializeSingleton();
+        o2Saves.Initialize(ServiceSettings());
+#endif
+    }
 }
 
 #define O2LIBS_INITIALIZE_TYPES o2libs::InitializeTypes()
 #define O2LIBS_START o2libs::Start()
+#define O2LIBS_START_FOR_TESTS o2libs::StartForTests()

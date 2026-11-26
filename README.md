@@ -6,7 +6,7 @@ it is not compiled, not linked, and the lines that mention o2libs in the project
 
 | Module | Option | What it is |
 |---|---|---|
-| [Core](Modules/Core) | `O2LIBS_CORE` | Player identity, persistent key-value storage (files; `localStorage` in the browser), service settings, JSON merge patch. Pulled in by the modules that need it. |
+| [Core](Modules/Core) | `O2LIBS_CORE` | Player identity, persistent key-value storage (files; in the browser cookies for the player's identity and save, `localStorage` for the rest), service settings, JSON merge patch. Pulled in by the modules that need it. |
 | [RemoteConfig](Modules/RemoteConfig) | `O2LIBS_REMOTE_CONFIG` | Remote configs, scheduled launches and A/B tests: the client of the o2 live-ops service. `o2RemoteConfig` |
 | [Saves](Modules/Saves) | `O2LIBS_SAVES` | The player's save: named serializable sections, one JSON document in the writable folder of the application, synchronized with the service and editable on the portal. `o2Saves` |
 
@@ -53,6 +53,10 @@ Both macros live in the entry points and not in the game's application class on 
 script-only game running on a stock runtime gets its modules without a line of C++. `O2LIBS_START`
 does its work once, so an application may call it from `OnStarted()` as well (iOS, where `main` has
 no such moment). Modules that need a per-frame tick run themselves as an `o2Tasks` task.
+
+Test runners start the modules with `O2LIBS_START_FOR_TESTS` instead: storage in memory under a fixed
+player id, the save local only - a test run neither touches the save of the player on that machine nor
+sends one to the portal.
 
 A project that may or may not have the submodule guards the include:
 

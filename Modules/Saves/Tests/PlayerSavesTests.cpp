@@ -266,6 +266,27 @@ TEST(PlayerSaves, SaveIsOneJsonDocumentWithThePlayerAndItsSections)
     EXPECT_EQ(save.FindMember("rev"), nullptr) << "what only the device needs stays on the device";
 }
 
+TEST(PlayerSaves, StoredSaveIsCompactJson)
+{
+    Fixture f(false);
+    auto progress = f.saves->GetSection<ProgressSave>("progress");
+    progress->unlocked.Add("red fox, \"the\" one");
+    f.saves->MarkChanged();
+    f.saves->Save();
+
+    auto keys = f.storage->GetKeys("save.");
+    ASSERT_EQ(keys.Count(), 1);
+    String text;
+    ASSERT_TRUE(f.storage->Read(keys[0], text));
+    EXPECT_FALSE(text.Contains('\n')) << "kept in cookies in the browser: no indentation";
+    EXPECT_FALSE(text.Contains(String("\": "))) << text.Data();
+
+    f.Start(false);
+    auto again = f.saves->GetSection<ProgressSave>("progress");
+    ASSERT_EQ(again->unlocked.Count(), 1);
+    EXPECT_EQ(again->unlocked[0], String("red fox, \"the\" one"));
+}
+
 TEST(PlayerSaves, ASectionThisBuildDoesNotKnowIsKept)
 {
     Fixture f(false);

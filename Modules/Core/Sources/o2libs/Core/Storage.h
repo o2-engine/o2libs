@@ -90,7 +90,104 @@ namespace o2libs
         String GetKeyPath(const String& key) const;
     };
 
+    // ---------------------------------------------------------------------------------------------
+    // Cookies of a page: the whole cookie string to read, one cookie at a time to write. In the browser
+    // it is document.cookie; tests give their own
+    // ---------------------------------------------------------------------------------------------
+    class ICookieJar: public RefCounterable
+    {
+    public:
+        // Returns all cookies visible to the page as "name=value; name2=value2"
+        virtual String GetCookies() const = 0;
+
+        // Sets one cookie for maxAgeSeconds; zero removes it
+        virtual void SetCookie(const String& name, const String& value, int maxAgeSeconds) = 0;
+    };
+
+    // ---------------------------------------------------------------------------------------------
+    // Storage backend in cookies, with another backend under it. Keys with one of the cookie prefixes
+    // (the player's identity and save) are written to cookies and mirrored to the other backend; the
+    // rest (caches of remote configs) and values too large for cookies go to the other backend only:
+    // cookies travel with every request to the site, and servers refuse requests with a header of
+    // more than ~8 KB. A value is split into cookies of chunkSize bytes. When the page cannot keep
+    // cookies (blocked, a third-party frame) everything stays in the other backend
+    // ---------------------------------------------------------------------------------------------
+    class CookieStorageBackend: public IStorageBackend
+    {
+    public:
+        String         prefix = "o2s.";                   // Prefix of the cookie names
+        Vector<String> cookieKeys = { "core.", "save." }; // Prefixes of the keys kept in cookies
+        int            chunkSize = 3000;                  // Bytes of an encoded value in one cookie
+        int            maxValueSize = 6000;               // Largest encoded value kept in cookies
+        int            maxAge = 400*24*60*60;             // Lifetime of the cookies, seconds; browsers cap it at 400 days
+
+    public:
+        // Constructor with the cookies and the backend under them; the latter may be null
+        CookieStorageBackend(RefCounter* refCounter, const Ref<ICookieJar>& cookies, const Ref<IStorageBackend>& fallback);
+
+        // Reads the value by key: from cookies, else from the other backend
+        bool Read(const String& key, String& value) const override;
+
+        // Writes the value by key
+        void Write(const String& key, const String& value) override;
+
+        // Removes the key from cookies and from the other backend
+        void Remove(const String& key) override;
+
+        // Returns the keys that start with the prefix, of cookies and of the other backend
+        Vector<String> GetKeys(const String& prefix) const override;
+
+        // Returns true when the key is kept in cookies
+        bool IsCookieKey(const String& key) const;
+
+        // Returns true when the page keeps cookies; false after a written cookie did not come back
+        bool AreCookiesAvailable() const;
+
+        // Encodes a value for a cookie: JSON quotes and commas become ' and |, the rest a cookie cannot hold becomes %XX
+        static String EncodeValue(const String& value);
+
+        // Decodes a value encoded by EncodeValue
+        static String DecodeValue(const String& value);
+
+    protected:
+        Ref<ICookieJar>      mCookies;                 // Cookies of the page
+        Ref<IStorageBackend> mFallback;                // Backend for what is not in cookies; may be null
+        bool                 mCookiesAvailable = true; // Did written cookies come back so far
+
+    protected:
+        // Returns the cookies of the page by name
+        Map<String, String> ParseCookies() const;
+
+        // Returns the cookie name of the key; chunks are "<name>.<index>"
+        String GetCookieName(const String& key) const;
+
+        // Reads the value from cookies. Returns false when it is not there or not whole
+        bool ReadCookie(const Map<String, String>& cookies, const String& key, String& value) const;
+
+        // Writes the value to cookies. Returns false when it does not fit or the page keeps no cookies
+        bool WriteCookie(const String& key, const String& value);
+
+        // Removes the cookies of the key
+        void RemoveCookie(const Map<String, String>& cookies, const String& key);
+    };
+
 #if defined(PLATFORM_WASM)
+    // ---------------------------------------------------------------
+    // Cookies of the page the game runs on: document.cookie, path "/"
+    // ---------------------------------------------------------------
+    class BrowserCookieJar: public ICookieJar
+    {
+    public:
+        // Default constructor
+        explicit BrowserCookieJar(RefCounter* refCounter);
+
+        // Returns all cookies visible to the page as "name=value; name2=value2"
+        String GetCookies() const override;
+
+        // Sets one cookie for maxAgeSeconds; zero removes it
+        void SetCookie(const String& name, const String& value, int maxAgeSeconds) override;
+    };
+
     // ---------------------------------------------------------------------------------------
     // Storage backend in the browser's localStorage: the only thing in a web build that stays
     // after the page is reloaded
@@ -120,7 +217,8 @@ namespace o2libs
 
     // -------------------------------------------------------------------------------------------
     // Persistent key-value storage of the o2libs modules. Keeps values in the writable folder of
-    // the application on every platform, and in localStorage in the browser
+    // the application on every platform; in the browser the player's identity and save are kept
+    // in cookies (mirrored to localStorage) and the rest in localStorage
     // -------------------------------------------------------------------------------------------
     class Storage: public Singleton<Storage>
     {

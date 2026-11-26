@@ -155,6 +155,9 @@ namespace o2libs
 
         // Registers o2libs.Saves for scripts
         void RegisterScriptApi();
+
+        // Returns the JSON without the whitespace between tokens: the save is kept in cookies in the browser
+        static String CompactJson(const String& json);
     };
 
     template<typename _type>
